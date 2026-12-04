@@ -87,8 +87,13 @@ int shadowhook_init(shadowhook_mode_t default_mode, bool debuggable) {
       sh_island_init();
       sh_enter_init();
       sh_switch_init();
+#ifndef SHADOWHOOK_STATIC_NO_LINKER_MONITOR
       if (__predict_false(0 != sh_linker_init())) GOTO_END(SHADOWHOOK_ERRNO_INIT_LINKER);
       if (__predict_false(0 != sh_task_init())) GOTO_END(SHADOWHOOK_ERRNO_INIT_TASK);
+#endif
+      // Static-build guard: a static library has no libshadowhook_nothing.so,
+      // so the linker soinfo scan / pending-task monitor cannot initialise.
+      // Integrators hooking already-mapped libraries by address need neither.
 
 #undef GOTO_END
 
