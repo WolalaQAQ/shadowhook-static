@@ -31,6 +31,13 @@
 #include <sys/prctl.h>
 #include <sys/time.h>
 
+#ifdef SHADOWHOOK_STATIC_SCAN_MAPS_FOR_ISLAND
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include "sh_trampo_maps.h"
+#endif
+
 #include "queue.h"
 #include "sh_util.h"
 
@@ -48,6 +55,50 @@ void sh_trampo_init_mgr(sh_trampo_mgr_t *mgr, const char *anon_page_name, size_t
 uintptr_t sh_trampo_alloc(sh_trampo_mgr_t *mgr) {
   return sh_trampo_alloc_between(mgr, 0, 0);
 }
+
+#ifdef SHADOWHOOK_STATIC_SCAN_MAPS_FOR_ISLAND
+static uintptr_t sh_trampo_alloc_from_maps(sh_trampo_mgr_t *mgr, size_t trampo_page_size,
+                                           size_t trampo_count, uintptr_t range_low,
+                                           uintptr_t range_high) {
+  sh_trampo_maps_scanner_t scanner;
+  if (!sh_trampo_maps_scanner_init(&scanner, range_low, range_high, trampo_page_size)) {
+    return (uintptr_t)MAP_FAILED;
+  }
+
+  int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return (uintptr_t)MAP_FAILED;
+
+  char buf[4096];
+  bool read_ok = true;
+  for (;;) {
+    ssize_t n = read(fd, buf, sizeof(buf));
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      read_ok = false;
+      break;
+    }
+    if (n == 0) break;
+    if (!sh_trampo_maps_scanner_feed(&scanner, buf, (size_t)n)) break;
+  }
+  close(fd);
+  if (!read_ok || !scanner.saw_any_mapping) return (uintptr_t)MAP_FAILED;
+  sh_trampo_maps_scanner_finish(&scanner);
+
+  for (size_t i = 0; i < scanner.candidates.count; i++) {
+    uintptr_t cand = scanner.candidates.addrs[i];
+    uintptr_t ptr = (uintptr_t)mmap((void *)cand, trampo_page_size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if ((uintptr_t)MAP_FAILED == ptr) continue;
+    uintptr_t first = ptr;
+    uintptr_t last = ptr + (trampo_count - 1) * mgr->trampo_size;
+    if (last >= range_low && range_high >= first) {
+      return ptr;
+    }
+    munmap((void *)ptr, trampo_page_size);
+  }
+  return (uintptr_t)MAP_FAILED;
+}
+#endif
 
 // range: [range_low, range_high]
 uintptr_t sh_trampo_alloc_between(sh_trampo_mgr_t *mgr, uintptr_t range_low, uintptr_t range_high) {
@@ -95,9 +146,16 @@ uintptr_t sh_trampo_alloc_between(sh_trampo_mgr_t *mgr, uintptr_t range_low, uin
   }
 
   // alloc a new memory page
-  void *hint = between ? (void *)(sh_util_page_end(range_low)) : NULL;
-  new_ptr = (uintptr_t)(mmap(hint, trampo_page_size, PROT_READ | PROT_WRITE | PROT_EXEC,
-                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+#ifdef SHADOWHOOK_STATIC_SCAN_MAPS_FOR_ISLAND
+  if (between) {
+    new_ptr = sh_trampo_alloc_from_maps(mgr, trampo_page_size, trampo_count, range_low, range_high);
+  }
+#endif
+  if ((uintptr_t)MAP_FAILED == new_ptr) {
+    void *hint = between ? (void *)(sh_util_page_end(range_low)) : NULL;
+    new_ptr = (uintptr_t)(mmap(hint, trampo_page_size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  }
   if ((uintptr_t)MAP_FAILED == new_ptr) goto err;
   new_ptr_prctl = new_ptr;
 

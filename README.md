@@ -11,11 +11,12 @@ Lightweight static/object CMake packaging of [ByteDance ShadowHook](https://gith
 
 ## Patches on Top of Upstream `v2.0.1`
 
-All C source modifications are kept minimal and isolated in a single commit above the verbatim upstream import (`git diff HEAD~1 -- cpp/`):
+All C source modifications are kept minimal and isolated above the verbatim upstream import:
 
 1. **`cpp/shadowhook.c` (`SHADOWHOOK_STATIC_NO_LINKER_MONITOR`)**: Skips `sh_linker_init()` and `sh_task_init()` when enabled (default `ON`). Those routines `dlopen("libshadowhook_nothing.so")`, which does not exist in static builds and is unnecessary when hooking already-mapped libraries by address.
 2. **`cpp/sh_island.c` (`SHADOWHOOK_STATIC_NO_ELF_GAP`)**: Disables ELF-gap island fallback when enabled (default `OFF`), forcing hook islands to allocate only from owned anonymous mappings.
-3. **`cpp/common/bytesig.c`**: Checks `SIG_DFL` and `SIG_IGN` before `SA_SIGINFO` when chaining signals. For `SIG_DFL`, restores the prior action and re-delivers the signal to the same thread via `tgkill` while leaving the interrupted signal mask intact.
+3. **`cpp/common/sh_trampo.c` + `cpp/common/sh_trampo_maps.h` (`SHADOWHOOK_STATIC_SCAN_MAPS_FOR_ISLAND`)**: When allocating bounded anonymous trampoline/island pages (`[range_low, range_high]`), scans `/proc/self/maps` for free page gaps closest to the target range midpoint and passes them as non-fixed `mmap()` hints before falling back to upstream's single `range_low` hint. This avoids ASLR-dependent `Alloc island for exit/enter failed` (`errno=40/41`) when the single `range_low` address is already occupied, without using `MAP_FIXED` or ELF-gap overwrites.
+4. **`cpp/common/bytesig.c`**: Checks `SIG_DFL` and `SIG_IGN` before `SA_SIGINFO` when chaining signals. For `SIG_DFL`, restores the prior action and re-delivers the signal to the same thread via `tgkill` while leaving the interrupted signal mask intact.
 
 ## CMake Usage
 
@@ -44,6 +45,7 @@ target_link_libraries(my_lib PRIVATE shadowhook::static shadowhook::xdl_headers 
 |---|---:|---|
 | `SHADOWHOOK_STATIC_NO_LINKER_MONITOR` | `ON` | Skip `sh_linker_init()` / `sh_task_init()` |
 | `SHADOWHOOK_STATIC_NO_ELF_GAP` | `OFF` | Disable ELF-gap island fallback |
+| `SHADOWHOOK_STATIC_SCAN_MAPS_FOR_ISLAND` | `ON` | Scan `/proc/self/maps` free gaps for bounded anonymous island allocation |
 | `SHADOWHOOK_STATIC_TRY_HOOK_WITHOUT_ISLAND` | `OFF` | Define `SH_CONFIG_TRY_HOOK_WITHOUT_ISLAND` |
 | `SHADOWHOOK_STATIC_TRY_WITH_EXIT` | `OFF` | Define `SH_CONFIG_TRY_WITH_EXIT=1` |
 | `SHADOWHOOK_STATIC_DETECT_HOOK_LOOP` | `ON` | Set `OFF` to define `SH_CONFIG_DETECT_HOOK_LOOP=0` |

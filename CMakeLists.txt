@@ -5,6 +5,8 @@ option(SHADOWHOOK_STATIC_NO_LINKER_MONITOR
     "Skip sh_linker_init/sh_task_init (static builds have no libshadowhook_nothing.so)" ON)
 option(SHADOWHOOK_STATIC_NO_ELF_GAP
     "Disable ELF-gap island fallback; allocate islands only via owned anonymous mappings" OFF)
+option(SHADOWHOOK_STATIC_SCAN_MAPS_FOR_ISLAND
+    "Scan /proc/self/maps free gaps within [range_low, range_high] when allocating bounded trampoline pages" ON)
 option(SHADOWHOOK_STATIC_TRY_HOOK_WITHOUT_ISLAND
     "Define SH_CONFIG_TRY_HOOK_WITHOUT_ISLAND" OFF)
 option(SHADOWHOOK_STATIC_TRY_WITH_EXIT
@@ -62,6 +64,9 @@ if(SHADOWHOOK_STATIC_NO_LINKER_MONITOR)
 endif()
 if(SHADOWHOOK_STATIC_NO_ELF_GAP)
     list(APPEND SH_DEFS SHADOWHOOK_STATIC_NO_ELF_GAP)
+endif()
+if(SHADOWHOOK_STATIC_SCAN_MAPS_FOR_ISLAND)
+    list(APPEND SH_DEFS SHADOWHOOK_STATIC_SCAN_MAPS_FOR_ISLAND)
 endif()
 if(SHADOWHOOK_STATIC_TRY_HOOK_WITHOUT_ISLAND)
     list(APPEND SH_DEFS SH_CONFIG_TRY_HOOK_WITHOUT_ISLAND)
